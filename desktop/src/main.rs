@@ -1,7 +1,34 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder, Window};
 use tracing_subscriber::EnvFilter;
+
+#[tauri::command]
+fn win_start_dragging(window: Window) -> Result<(), String> {
+    window.start_dragging().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn win_minimize(window: Window) -> Result<(), String> {
+    window.minimize().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn win_toggle_maximize(window: Window) -> Result<bool, String> {
+    let is_max = window.is_maximized().map_err(|e| e.to_string())?;
+    if is_max {
+        window.unmaximize().map_err(|e| e.to_string())?;
+        Ok(false)
+    } else {
+        window.maximize().map_err(|e| e.to_string())?;
+        Ok(true)
+    }
+}
+
+#[tauri::command]
+fn win_close(window: Window) -> Result<(), String> {
+    window.close().map_err(|e| e.to_string())
+}
 
 fn main() {
     tracing_subscriber::fmt()
@@ -12,6 +39,12 @@ fn main() {
         .init();
 
     tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            win_start_dragging,
+            win_minimize,
+            win_toggle_maximize,
+            win_close
+        ])
         .setup(|app| {
             let data_dir = app
                 .path()
@@ -28,7 +61,7 @@ fn main() {
             tracing::info!("Embedded RustListen API running at {api_base}");
 
             let init_script = format!(
-                "window.__RUSTLISTEN_API_BASE__ = {};",
+                "window.__RUSTLISTEN_API_BASE__ = {}; window.__RUSTLISTEN_DESKTOP__ = true;",
                 serde_json::to_string(&api_base).unwrap_or_else(|_| "\"\"".into())
             );
 
@@ -36,6 +69,7 @@ fn main() {
                 .title("RustListen")
                 .inner_size(1180.0, 760.0)
                 .min_inner_size(820.0, 560.0)
+                .decorations(false)
                 .center()
                 .initialization_script(&init_script)
                 .build()?;

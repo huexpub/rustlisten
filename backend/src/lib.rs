@@ -1,6 +1,7 @@
 pub mod config;
 pub mod db;
 pub mod error;
+pub mod lyrics;
 pub mod matcher;
 pub mod mediago;
 pub mod routes;

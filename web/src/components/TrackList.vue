@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useRouter } from 'vue-router'
 import { Play, Heart, RefreshCw } from 'lucide-vue-next'
 import { api, type Track } from '../api/client'
 import { usePlayerStore } from '../stores/player'
@@ -8,6 +9,7 @@ const props = defineProps<{
   emptyText?: string
 }>()
 
+const router = useRouter()
 const player = usePlayerStore()
 
 async function addFavorite(track: Track) {
@@ -16,6 +18,12 @@ async function addFavorite(track: Track) {
   } catch {
     // ignore transient error
   }
+}
+
+function searchByArtist(singer: string) {
+  const primary = singer.split(/[/、,&]/)[0]?.trim() || singer.trim()
+  if (!primary) return
+  router.push({ name: 'search', query: { q: primary, mode: 'artist' } })
 }
 </script>
 
@@ -46,9 +54,15 @@ async function addFavorite(track: Track) {
           >
             {{ track.name }}
           </div>
-          <div class="text-xs text-zinc-400 truncate">
-            {{ track.singer }}
-            <span v-if="track.album_name" class="text-zinc-500"> · {{ track.album_name }}</span>
+          <div class="text-xs text-zinc-400 truncate flex items-center gap-1">
+            <button
+              @click.stop="searchByArtist(track.singer)"
+              class="hover:text-emerald-400 hover:underline truncate cursor-pointer"
+              title="点击按歌手查看歌曲"
+            >
+              {{ track.singer }}
+            </button>
+            <span v-if="track.album_name" class="text-zinc-500 truncate"> · {{ track.album_name }}</span>
           </div>
         </div>
 

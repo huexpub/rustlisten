@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { nextTick, ref, watch } from 'vue'
 import {
   Play,
   Pause,
@@ -14,10 +15,46 @@ import {
   Loader2,
   Trash2,
   X,
+  Search,
 } from 'lucide-vue-next'
 import { usePlayerStore } from '../stores/player'
 
 const player = usePlayerStore()
+const lyricLineRefs = ref<HTMLElement[]>([])
+const customLyricName = ref('')
+const customLyricSinger = ref('')
+
+watch(
+  () => player.currentTrack,
+  (t) => {
+    if (t) {
+      customLyricName.value = t.name
+      customLyricSinger.value = t.singer
+    }
+  },
+  { immediate: true },
+)
+
+watch(
+  () => [player.activeLyricIndex, player.showLyrics] as const,
+  async ([idx, visible]) => {
+    if (!visible || idx < 0) return
+    await nextTick()
+    const el = lyricLineRefs.value[idx]
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }
+  },
+)
+
+function researchLyrics() {
+  if (!player.currentTrack) return
+  player.fetchLyrics(player.currentTrack, {
+    name: customLyricName.value.trim() || player.currentTrack.name,
+    singer: customLyricSinger.value.trim(),
+    refresh: true,
+  })
+}
 
 function formatTime(sec: number) {
   if (!Number.isFinite(sec) || sec < 0) return '00:00'
@@ -41,35 +78,83 @@ function onVolumeInput(e: Event) {
   <!-- Lyrics Overlay Drawer -->
   <div
     v-if="player.showLyrics && player.currentTrack"
-    class="fixed inset-x-0 top-0 bottom-20 z-30 bg-[#0f1117]/95 backdrop-blur-xl flex flex-col items-center justify-center p-6"
+    class="fixed inset-x-0 top-9 bottom-20 z-30 bg-[#0f1117]/95 backdrop-blur-xl flex flex-col items-center p-6"
   >
-    <button
-      @click="player.showLyrics = false"
-      class="absolute top-4 right-4 p-2 rounded-full bg-zinc-800/80 text-zinc-300 hover:text-white cursor-pointer"
-    >
-      <X class="w-5 h-5" />
-    </button>
-    <div class="text-center mb-6">
-      <div class="text-xl font-bold text-zinc-100">{{ player.currentTrack.name }}</div>
-      <div class="text-sm text-zinc-400 mt-1">{{ player.currentTrack.singer }}</div>
+    <div class="w-full max-w-2xl flex items-center justify-between gap-4 mb-4">
+      <div class="min-w-0">
+        <div class="text-xl font-bold text-zinc-100 truncate">{{ player.currentTrack.name }}</div>
+        <div class="text-xs text-zinc-400 mt-0.5 flex items-center gap-2">
+          <span>{{ player.currentTrack.singer }}</span>
+          <span
+            v-if="player.lyricSource"
+            class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-[10px]"
+          >
+            歌词源：{{ player.lyricSource }}
+          </span>
+        </div>
+      </div>
+
+      <button
+        @click="player.showLyrics = false"
+        class="p-2 rounded-full bg-zinc-800/80 text-zinc-300 hover:text-white cursor-pointer shrink-0"
+      >
+        <X class="w-5 h-5" />
+      </button>
     </div>
-    <div class="w-full max-w-xl flex-1 overflow-y-auto text-center space-y-4 py-8">
-      <template v-if="player.lyrics.length">
-        <p
+
+    <!-- Manual Lyric Search Bar -->
+    <form
+      @submit.prevent="researchLyrics"
+      class="w-full max-w-2xl flex flex-wrap sm:flex-nowrap items-center gap-2 mb-4 bg-[#161923] border border-zinc-800 rounded-xl p-2"
+    >
+      <input
+        v-model="customLyricName"
+        type="text"
+        placeholder="歌名"
+        class="flex-1 min-w-[120px] bg-[#0f1117] border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-emerald-500"
+      />
+      <input
+        v-model="customLyricSinger"
+        type="text"
+        placeholder="歌手（可留空）"
+        class="w-36 bg-[#0f1117] border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-emerald-500"
+      />
+      <button
+        type="submit"
+        :disabled="player.lyricsLoading"
+        class="px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-400 text-xs font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
+      >
+        <Loader2 v-if="player.lyricsLoading" class="w-3.5 h-3.5 animate-spin" />
+        <Search v-else class="w-3.5 h-3.5" />
+        <span>重搜歌词</span>
+      </button>
+    </form>
+
+    <div class="w-full max-w-2xl flex-1 overflow-y-auto text-center space-y-4 py-12 px-4">
+      <div v-if="player.lyricsLoading" class="py-16 flex justify-center">
+        <Loader2 class="w-6 h-6 animate-spin text-emerald-400" />
+      </div>
+      <template v-else-if="player.lyrics.length">
+        <div
           v-for="(line, idx) in player.lyrics"
           :key="idx"
-          @click="player.seek(line.time)"
-          class="cursor-pointer transition-all text-base md:text-lg"
-          :class="
-            idx === player.activeLyricIndex
+          :ref="(el) => { if (el) lyricLineRefs[idx] = el as HTMLElement }"
+          @click="line.time >= 0 ? player.seek(line.time) : null"
+          class="transition-all duration-300"
+          :class="[
+            line.time >= 0 ? 'cursor-pointer' : '',
+            idx === player.activeLyricIndex && line.time >= 0
               ? 'text-emerald-400 font-semibold scale-105'
-              : 'text-zinc-500 hover:text-zinc-300'
-          "
+              : 'text-zinc-500 hover:text-zinc-300',
+          ]"
         >
-          {{ line.text }}
-        </p>
+          <p class="text-base md:text-lg leading-relaxed">{{ line.text }}</p>
+          <p v-if="line.trans" class="text-xs md:text-sm opacity-75 mt-0.5">{{ line.trans }}</p>
+        </div>
       </template>
-      <div v-else class="text-zinc-500 text-sm py-16">暂无同步歌词</div>
+      <div v-else class="text-zinc-500 text-sm py-16">
+        暂无匹配歌词，可尝试简化上方歌名（去掉 Live/伴奏 等后缀）后点「重搜歌词」
+      </div>
     </div>
   </div>
 
@@ -109,11 +194,11 @@ function onVolumeInput(e: Event) {
   <!-- Persistent Bottom Player Bar -->
   <footer class="shrink-0 border-t border-zinc-800/90 bg-[#13161f]/95 backdrop-blur px-3 md:px-5 py-2.5 z-40">
     <div v-if="player.errorMsg" class="mb-2 text-xs text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-1.5 flex items-center justify-between">
-      <span>{{ player.errorMsg }}</span>
+      <span class="truncate">{{ player.errorMsg }}</span>
       <button
         v-if="player.currentTrack"
         @click="player.bindTargetTrack = player.currentTrack"
-        class="underline text-emerald-400 ml-2 cursor-pointer"
+        class="underline text-emerald-400 ml-2 shrink-0 cursor-pointer"
       >
         手动换源
       </button>
@@ -125,6 +210,7 @@ function onVolumeInput(e: Event) {
         <div
           @click="player.showLyrics = !player.showLyrics"
           class="w-11 h-11 rounded-lg bg-zinc-800 overflow-hidden shrink-0 flex items-center justify-center cursor-pointer border border-zinc-700/60"
+          title="点击展开/收起歌词"
         >
           <img
             v-if="player.currentTrack?.cover_url"
@@ -139,7 +225,7 @@ function onVolumeInput(e: Event) {
             {{ player.currentTrack?.name || '未在播放' }}
           </div>
           <div class="text-xs text-zinc-400 truncate flex items-center gap-1.5">
-            <span class="truncate">{{ player.currentTrack?.singer || '选择一首歌曲开始播放' }}</span>
+            <span class="truncate">{{ player.currentLyricText || player.currentTrack?.singer || '选择一首歌曲开始播放' }}</span>
             <span
               v-if="player.matchedSource"
               class="shrink-0 px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-400 text-[10px]"

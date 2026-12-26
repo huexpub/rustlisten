@@ -128,15 +128,25 @@ export const api = {
     if (source) p.set('source', source)
     return request<{ ok: boolean; tracks: Track[]; raw: any }>(`/api/music/search?${p.toString()}`)
   },
-  getLyric: (track: Track) => {
+  getLyric: (
+    track: Track,
+    opts?: { name?: string; singer?: string; refresh?: boolean },
+  ) => {
     const p = new URLSearchParams({
       id: track.id || track.songmid,
       songmid: track.songmid || track.id,
       source: track.source,
-      name: track.name,
-      singer: track.singer,
+      name: opts?.name ?? track.name,
+      singer: opts?.singer ?? track.singer,
     })
-    return request<{ ok: boolean; raw: any }>(`/api/music/lyric?${p.toString()}`)
+    if (opts?.refresh) p.set('refresh', '1')
+    return request<{
+      ok: boolean
+      lyric: string
+      tlyric: string
+      lyric_source: string
+      from_cache: boolean
+    }>(`/api/music/lyric?${p.toString()}`)
   },
   resolveTrack: (track: Track, skipBinding = false) =>
     request<ResolveResult>('/api/music/resolve', {

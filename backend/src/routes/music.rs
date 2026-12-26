@@ -228,12 +228,94 @@ async fn get_lyric(
     State(state): State<AppState>,
     Query(params): Query<HashMap<String, String>>,
 ) -> AppResult<Json<Value>> {
-    let forward: Vec<(String, String)> = params.into_iter().collect();
-    let raw = state
+    let source = params.get("source").cloned().unwrap_or_default();
+    let id = params
+        .get("id")
+        .or_else(|| params.get("songmid"))
+        .cloned()
+        .unwrap_or_default();
+    let name = params.get("name").cloned().unwrap_or_default();
+    let singer = params.get("singer").cloned().unwrap_or_default();
+    let refresh = params.get("refresh").map(|v| v == "1").unwrap_or(false);
+
+    let cache_key = format!(
+        "lyric:{}",
+        make_track_key(&source, &id, &name, &singer)
+    );
+
+    if !refresh {
+        if let Ok(Some((cached, _))) = state.db.get_snapshot(&cache_key) {
+            return Ok(Json(json!({
+                "ok": true,
+                "from_cache": true,
+                "lyric": cached.get("lyric").and_then(|v| v.as_str()).unwrap_or(""),
+                "tlyric": cached.get("tlyric").and_then(|v| v.as_str()).unwrap_or(""),
+                "lyric_source": cached.get("lyric_source").and_then(|v| v.as_str()).unwrap_or("本地缓存"),
+            })));
+        }
+    }
+
+    // 1. Try MediaGo /api/music/lyric first
+    let forward: Vec<(String, String)> = params
+        .iter()
+        .filter(|(k, _)| k.as_str() != "refresh")
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+
+    if let Ok(raw) = state
         .mediago
         .request_json(Method::GET, "/api/music/lyric", &forward, None)
-        .await?;
-    Ok(Json(json!({ "ok": true, "raw": raw })))
+        .await
+    {
+        if let Some((lyric, tlyric)) = crate::lyrics::extract_mediago_lyric(&raw) {
+            let payload = json!({
+                "lyric": lyric,
+                "tlyric": tlyric,
+                "lyric_source": "MediaGo",
+            });
+            let _ = state
+                .db
+                .save_snapshot(&cache_key, "lyric", &name, "", &source, &payload);
+            return Ok(Json(json!({
+                "ok": true,
+                "from_cache": false,
+                "lyric": payload["lyric"],
+                "tlyric": payload["tlyric"],
+                "lyric_source": "MediaGo",
+            })));
+        }
+    }
+
+    // 2. Automatic fallback: Netease direct / LRCLIB / Netease search
+    if !name.trim().is_empty() {
+        if let Some(found) =
+            crate::lyrics::fetch_fallback_lyric(&source, &id, &name, &singer).await
+        {
+            let payload = json!({
+                "lyric": found.lyric,
+                "tlyric": found.tlyric,
+                "lyric_source": found.lyric_source,
+            });
+            let _ = state
+                .db
+                .save_snapshot(&cache_key, "lyric", &name, "", &source, &payload);
+            return Ok(Json(json!({
+                "ok": true,
+                "from_cache": false,
+                "lyric": found.lyric,
+                "tlyric": found.tlyric,
+                "lyric_source": found.lyric_source,
+            })));
+        }
+    }
+
+    Ok(Json(json!({
+        "ok": true,
+        "from_cache": false,
+        "lyric": "",
+        "tlyric": "",
+        "lyric_source": "",
+    })))
 }
 
 #[derive(Debug, Deserialize)]

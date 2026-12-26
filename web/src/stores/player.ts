@@ -7,6 +7,7 @@ export type LoopMode = 'list' | 'single' | 'shuffle'
 export interface LyricLine {
   time: number
   text: string
+  trans?: string
 }
 
 export const usePlayerStore = defineStore('player', () => {
@@ -25,6 +26,8 @@ export const usePlayerStore = defineStore('player', () => {
   const matchedSource = ref('')
   const fromBinding = ref(false)
   const lyrics = ref<LyricLine[]>([])
+  const lyricSource = ref('')
+  const lyricsLoading = ref(false)
   const showLyrics = ref(false)
   const showQueue = ref(false)
   const bindTargetTrack = ref<Track | null>(null)
@@ -48,6 +51,12 @@ export const usePlayerStore = defineStore('player', () => {
       }
     }
     return idx
+  })
+
+  const currentLyricText = computed(() => {
+    const idx = activeLyricIndex.value
+    if (idx < 0 || idx >= lyrics.value.length) return ''
+    return lyrics.value[idx].text
   })
 
   audio.addEventListener('timeupdate', () => {
@@ -100,6 +109,7 @@ export const usePlayerStore = defineStore('player', () => {
     isLoading.value = true
     errorMsg.value = ''
     lyrics.value = []
+    lyricSource.value = ''
     matchedSource.value = ''
     fromBinding.value = false
 
@@ -120,16 +130,24 @@ export const usePlayerStore = defineStore('player', () => {
     }
   }
 
-  async function fetchLyrics(track: Track) {
+  async function fetchLyrics(
+    track: Track,
+    opts?: { name?: string; singer?: string; refresh?: boolean },
+  ) {
+    lyricsLoading.value = true
     try {
-      const res = await api.getLyric(track)
-      const rawLrc =
-        res.raw?.lyric || res.raw?.lrc || res.raw?.data?.lyric || res.raw?.data?.lrc || ''
-      if (typeof rawLrc === 'string' && rawLrc.trim()) {
-        lyrics.value = parseLrc(rawLrc)
+      const res = await api.getLyric(track, opts)
+      lyricSource.value = res.lyric_source || ''
+      if (res.lyric && res.lyric.trim()) {
+        lyrics.value = parseLrcWithTranslation(res.lyric, res.tlyric || '')
+      } else {
+        lyrics.value = []
       }
     } catch {
       lyrics.value = []
+      lyricSource.value = ''
+    } finally {
+      lyricsLoading.value = false
     }
   }
 
@@ -225,12 +243,16 @@ export const usePlayerStore = defineStore('player', () => {
     matchedSource,
     fromBinding,
     lyrics,
+    lyricSource,
+    lyricsLoading,
     activeLyricIndex,
+    currentLyricText,
     showLyrics,
     showQueue,
     bindTargetTrack,
     playTrack,
     loadAndPlayCurrent,
+    fetchLyrics,
     togglePlay,
     seek,
     setVolume,
@@ -240,6 +262,31 @@ export const usePlayerStore = defineStore('player', () => {
     removeFromQueue,
   }
 })
+
+function parseLrcWithTranslation(lrc: string, tlyric: string): LyricLine[] {
+  const main = parseLrc(lrc)
+  if (!main.length) {
+    // Fallback for plain text (unsynced) lyrics
+    return lrc
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((text) => ({ time: -1, text }))
+  }
+
+  if (tlyric.trim()) {
+    const transLines = parseLrc(tlyric)
+    const transMap = new Map<number, string>()
+    for (const t of transLines) {
+      transMap.set(Math.round(t.time * 2), t.text)
+    }
+    for (const line of main) {
+      const matched = transMap.get(Math.round(line.time * 2))
+      if (matched) line.trans = matched
+    }
+  }
+  return main
+}
 
 function parseLrc(lrc: string): LyricLine[] {
   const lines: LyricLine[] = []
