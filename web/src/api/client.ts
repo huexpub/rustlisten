@@ -62,10 +62,14 @@ export interface ResolveResult {
   direct_url: string
 }
 
-const API_BASE = import.meta.env.VITE_API_BASE || ''
+function getApiBase(): string {
+  const injected = (window as unknown as { __RUSTLISTEN_API_BASE__?: string })
+    .__RUSTLISTEN_API_BASE__
+  return injected || import.meta.env.VITE_API_BASE || ''
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(`${getApiBase()}${path}`, {
     headers: {
       'Content-Type': 'application/json',
       ...(init?.headers || {}),
@@ -195,5 +199,5 @@ export const api = {
 }
 
 export function resolveStreamUrl(relativeUrl: string): string {
-  return `${API_BASE}${relativeUrl}`
+  return `${getApiBase()}${relativeUrl}`
 }

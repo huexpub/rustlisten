@@ -31,8 +31,44 @@ jobs:
           path: web/dist
           retention-days: 7
 
+  build-desktop-windows:
+    name: Build Windows Desktop App (RustListen.exe)
+    needs: build-web
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+
+      - name: Download built Vue frontend
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+
+      - name: Build standalone RustListen.exe (Tauri v2)
+        run: cargo build --release --manifest-path desktop/Cargo.toml
+
+      - name: Package portable Windows App
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-win | Out-Null
+          Copy-Item "desktop\target\release\RustListen.exe" "dist-win\RustListen.exe"
+
+      - name: Upload Windows Desktop App (.exe)
+        uses: actions/upload-artifact@v4
+        with:
+          name: RustListen-Windows-Desktop-App
+          path: dist-win/RustListen.exe
+          retention-days: 30
+
   build-server:
-    name: Build ${{ matrix.name }}
+    name: Build Web Server (${{ matrix.name }})
     needs: build-web
     strategy:
       fail-fast: false
@@ -43,11 +79,6 @@ jobs:
             target: x86_64-unknown-linux-gnu
             bin: rustlisten-server
             ext: tar.gz
-          - name: windows-x64
-            os: windows-latest
-            target: x86_64-pc-windows-msvc
-            bin: rustlisten-server.exe
-            ext: zip
           - name: macos-arm64
             os: macos-latest
             target: aarch64-apple-darwin
@@ -70,11 +101,10 @@ jobs:
           name: web-dist
           path: web/dist
 
-      - name: Build Rust server (release)
+      - name: Build Rust Web Server (release)
         run: cargo build --release --target ${{ matrix.target }} --bin rustlisten-server
 
-      - name: Package bundle (Unix)
-        if: runner.os != 'Windows'
+      - name: Package Web Server bundle
         shell: bash
         run: |
           mkdir -p bundle/web
@@ -83,46 +113,28 @@ jobs:
           cat << 'EOF' > bundle/start.sh
           #!/usr/bin/env bash
           cd "$(dirname "$0")"
-          echo "Starting RustListen at http://127.0.0.1:3000 ..."
+          echo "Starting RustListen Web Server at http://127.0.0.1:3000 ..."
           ./rustlisten-server
           EOF
           chmod +x bundle/start.sh bundle/rustlisten-server
-          tar -czf "rustlisten-${{ matrix.name }}.tar.gz" -C bundle .
+          tar -czf "rustlisten-server-${{ matrix.name }}.tar.gz" -C bundle .
 
-      - name: Package bundle (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path bundle\web | Out-Null
-          Copy-Item "target\${{ matrix.target }}\release\${{ matrix.bin }}" "bundle\"
-          Copy-Item -Recurse "web\dist" "bundle\web\dist"
-          @"
-          @echo off
-          cd /d "%~dp0"
-          echo Starting RustListen at http://127.0.0.1:3000 ...
-          start "" "http://127.0.0.1:3000"
-          rustlisten-server.exe
-          pause
-          "@ | Set-Content -Encoding ASCII "bundle\start.bat"
-          Compress-Archive -Path "bundle\*" -DestinationPath "rustlisten-${{ matrix.name }}.zip"
-
-      - name: Upload downloadable artifact
+      - name: Upload Web Server artifact
         uses: actions/upload-artifact@v4
         with:
-          name: rustlisten-${{ matrix.name }}
-          path: rustlisten-${{ matrix.name }}.${{ matrix.ext }}
+          name: rustlisten-server-${{ matrix.name }}
+          path: rustlisten-server-${{ matrix.name }}.${{ matrix.ext }}
           retention-days: 30
 
   release:
     name: Publish GitHub Release
-    needs: build-server
+    needs: [build-desktop-windows, build-server]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
-          pattern: rustlisten-*
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
