@@ -20,6 +20,7 @@ import {
 import { usePlayerStore } from '../stores/player'
 
 const player = usePlayerStore()
+const isDesktop = Boolean((window as unknown as { __RUSTLISTEN_DESKTOP__?: boolean }).__RUSTLISTEN_DESKTOP__)
 const lyricLineRefs = ref<HTMLElement[]>([])
 const customLyricName = ref('')
 const customLyricSinger = ref('')
@@ -78,7 +79,8 @@ function onVolumeInput(e: Event) {
   <!-- Lyrics Overlay Drawer -->
   <div
     v-if="player.showLyrics && player.currentTrack"
-    class="fixed inset-x-0 top-9 bottom-20 z-30 bg-[#0f1117]/95 backdrop-blur-xl flex flex-col items-center p-6"
+    class="fixed inset-x-0 z-30 bg-[#0f1117]/95 backdrop-blur-xl flex flex-col items-center p-4 md:p-6"
+    :class="isDesktop ? 'top-9 bottom-20' : 'top-0 bottom-24'"
   >
     <div class="w-full max-w-2xl flex items-center justify-between gap-4 mb-4">
       <div class="min-w-0">

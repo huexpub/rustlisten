@@ -119,7 +119,42 @@ jobs:
           if ! grep -q "usesCleartextTraffic" "$MANIFEST"; then
             sed -i 's/<application/<application android:usesCleartextTraffic="true"/' "$MANIFEST"
           fi
-          cat "$MANIFEST"
+          MAIN_ACT=$(find gen/android/app/src/main/java -name "MainActivity.kt" | head -n 1)
+          cat << 'KOTLIN' > "$MAIN_ACT"
+          package com.rustlisten.app
+
+          import android.graphics.Color
+          import android.os.Bundle
+          import android.view.View
+          import androidx.core.view.ViewCompat
+          import androidx.core.view.WindowCompat
+          import androidx.core.view.WindowInsetsCompat
+
+          class MainActivity : TauriActivity() {
+            override fun onCreate(savedInstanceState: Bundle?) {
+              super.onCreate(savedInstanceState)
+              @Suppress("DEPRECATION")
+              window.statusBarColor = Color.parseColor("#0f1117")
+              @Suppress("DEPRECATION")
+              window.navigationBarColor = Color.parseColor("#13161f")
+              window.decorView.setBackgroundColor(Color.parseColor("#0f1117"))
+              WindowCompat.getInsetsController(window, window.decorView).apply {
+                isAppearanceLightStatusBars = false
+                isAppearanceLightNavigationBars = false
+              }
+              val root = findViewById<View>(android.R.id.content)
+              root.setBackgroundColor(Color.parseColor("#0f1117"))
+              ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+                val bars = insets.getInsets(
+                  WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+                )
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                insets
+              }
+            }
+          }
+          KOTLIN
+          cat "$MAIN_ACT"
 
       - name: Build Android APK (arm64-v8a)
         working-directory: desktop
