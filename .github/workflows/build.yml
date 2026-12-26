@@ -67,6 +67,80 @@ jobs:
           path: dist-win/RustListen.exe
           retention-days: 30
 
+  build-android-apk:
+    name: Build Android App (RustListen.apk)
+    needs: build-web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Rust toolchain (aarch64-linux-android)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+
+      - name: Setup Android SDK & NDK environment
+        shell: bash
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          NDK_DIR=$(ls -d "$SDK_ROOT/ndk/"* 2>/dev/null | sort -V | tail -n 1)
+          echo "ANDROID_HOME=$SDK_ROOT" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> $GITHUB_ENV
+          echo "NDK_HOME=$NDK_DIR" >> $GITHUB_ENV
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> $GITHUB_ENV
+          echo "Detected SDK: $SDK_ROOT, NDK: $NDK_DIR"
+
+      - name: Download built Vue frontend
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+
+      - name: Initialize Tauri Android project & enable cleartext loopback
+        working-directory: desktop
+        shell: bash
+        run: |
+          npx --yes @tauri-apps/cli@2 android init --ci
+          MANIFEST="gen/android/app/src/main/AndroidManifest.xml"
+          if ! grep -q "usesCleartextTraffic" "$MANIFEST"; then
+            sed -i 's/<application/<application android:usesCleartextTraffic="true"/' "$MANIFEST"
+          fi
+          cat "$MANIFEST"
+
+      - name: Build Android APK (arm64-v8a)
+        working-directory: desktop
+        shell: bash
+        run: |
+          npx --yes @tauri-apps/cli@2 android build --apk --debug --target aarch64
+
+      - name: Collect APK
+        shell: bash
+        run: |
+          mkdir -p dist-android
+          APK_PATH=$(find desktop/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
+          echo "Found APK: $APK_PATH"
+          cp "$APK_PATH" dist-android/RustListen-android-arm64.apk
+
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: RustListen-Android-APK
+          path: dist-android/RustListen-android-arm64.apk
+          retention-days: 30
+
   build-server:
     name: Build Web Server (${{ matrix.name }})
     needs: build-web
@@ -128,7 +202,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [build-desktop-windows, build-server]
+    needs: [build-desktop-windows, build-android-apk, build-server]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:

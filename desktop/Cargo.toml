@@ -2,7 +2,11 @@
 name = "rustlisten-desktop"
 version = "0.1.0"
 edition = "2021"
-description = "RustListen standalone native desktop music player (Tauri v2 + Rust)"
+description = "RustListen standalone native desktop & Android music player (Tauri v2 + Rust)"
+
+[lib]
+name = "rustlisten_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
 
 [[bin]]
 name = "RustListen"
