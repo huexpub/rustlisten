@@ -14,6 +14,8 @@ pub struct NormalizedTrack {
     pub cover_url: String,
     pub interval: String,
     pub duration_sec: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw: Option<Value>,
 }
 
 impl NormalizedTrack {
@@ -49,6 +51,7 @@ impl NormalizedTrack {
             cover_url,
             interval,
             duration_sec,
+            raw: Some(v.clone()),
         })
     }
 }

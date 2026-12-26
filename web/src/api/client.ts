@@ -30,6 +30,7 @@ export interface Track {
   cover_url: string
   interval: string
   duration_sec?: number | null
+  raw?: Record<string, any>
 }
 
 export interface UserPlaylist {

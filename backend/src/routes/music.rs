@@ -259,6 +259,8 @@ struct ResolveTrackRequest {
     quality: Option<String>,
     #[serde(default)]
     skip_binding: bool,
+    #[serde(default)]
+    raw: Option<Value>,
 }
 
 async fn resolve_track(
@@ -297,13 +299,16 @@ async fn resolve_track(
             "album_name": req.album_name,
             "cover_url": req.cover_url,
             "duration_sec": req.duration_sec,
+            "raw": req.raw,
         }),
     );
+
+    let mut last_diag = String::new();
 
     // 1. Try existing bound source first (if not skipped)
     if !req.skip_binding {
         if let Ok(Some(binding)) = state.db.get_track_binding(&track_key) {
-            if let Some(resolved) = try_mediago_url(
+            match try_mediago_url(
                 &state,
                 &binding.bound_source,
                 &binding.bound_id,
@@ -311,24 +316,28 @@ async fn resolve_track(
                 &binding.bound_name,
                 &binding.bound_singer,
                 &quality,
+                None,
             )
             .await
             {
-                return Ok(Json(build_resolve_response(
-                    &track_key,
-                    &binding.bound_source,
-                    &binding.bound_songmid,
-                    &binding.bound_id,
-                    resolved,
-                    true,
-                )));
+                Ok(resolved) => {
+                    return Ok(Json(build_resolve_response(
+                        &track_key,
+                        &binding.bound_source,
+                        &binding.bound_songmid,
+                        &binding.bound_id,
+                        resolved,
+                        true,
+                    )));
+                }
+                Err(e) => last_diag = e,
             }
         }
     }
 
     // 2. Try original track directly on MediaGo /api/music/url
     if !req.source.is_empty() && (!req.songmid.is_empty() || !req.id.is_empty()) {
-        if let Some(resolved) = try_mediago_url(
+        match try_mediago_url(
             &state,
             &req.source,
             &req.id,
@@ -336,21 +345,25 @@ async fn resolve_track(
             &req.name,
             &req.singer,
             &quality,
+            req.raw.as_ref(),
         )
         .await
         {
-            return Ok(Json(build_resolve_response(
-                &track_key,
-                &req.source,
-                if req.songmid.is_empty() {
-                    &req.id
-                } else {
-                    &req.songmid
-                },
-                &req.id,
-                resolved,
-                false,
-            )));
+            Ok(resolved) => {
+                return Ok(Json(build_resolve_response(
+                    &track_key,
+                    &req.source,
+                    if req.songmid.is_empty() {
+                        &req.id
+                    } else {
+                        &req.songmid
+                    },
+                    &req.id,
+                    resolved,
+                    false,
+                )));
+            }
+            Err(e) => last_diag = e,
         }
     }
 
@@ -378,7 +391,7 @@ async fn resolve_track(
     });
 
     for cand in candidates.into_iter().take(4) {
-        if let Some(resolved) = try_mediago_url(
+        match try_mediago_url(
             &state,
             &cand.source,
             &cand.id,
@@ -386,37 +399,46 @@ async fn resolve_track(
             &cand.name,
             &cand.singer,
             &quality,
+            cand.raw.as_ref(),
         )
         .await
         {
-            // Persist automatic match binding
-            let _ = state.db.save_track_binding(&TrackBinding {
-                track_key: track_key.clone(),
-                title: req.name.clone(),
-                artist: req.singer.clone(),
-                bound_source: cand.source.clone(),
-                bound_songmid: cand.songmid.clone(),
-                bound_id: cand.id.clone(),
-                bound_name: cand.name.clone(),
-                bound_singer: cand.singer.clone(),
-                bound_album: cand.album_name.clone(),
-                duration_sec: cand.duration_sec,
-                updated_at: String::new(),
-            });
+            Ok(resolved) => {
+                // Persist automatic match binding
+                let _ = state.db.save_track_binding(&TrackBinding {
+                    track_key: track_key.clone(),
+                    title: req.name.clone(),
+                    artist: req.singer.clone(),
+                    bound_source: cand.source.clone(),
+                    bound_songmid: cand.songmid.clone(),
+                    bound_id: cand.id.clone(),
+                    bound_name: cand.name.clone(),
+                    bound_singer: cand.singer.clone(),
+                    bound_album: cand.album_name.clone(),
+                    duration_sec: cand.duration_sec,
+                    updated_at: String::new(),
+                });
 
-            return Ok(Json(build_resolve_response(
-                &track_key,
-                &cand.source,
-                &cand.songmid,
-                &cand.id,
-                resolved,
-                false,
-            )));
+                return Ok(Json(build_resolve_response(
+                    &track_key,
+                    &cand.source,
+                    &cand.songmid,
+                    &cand.id,
+                    resolved,
+                    false,
+                )));
+            }
+            Err(e) => last_diag = e,
         }
     }
 
+    let detail = if last_diag.is_empty() {
+        String::new()
+    } else {
+        format!("（详情：{last_diag}）")
+    };
     Err(AppError::NotFound(format!(
-        "在 MediaGo 音乐源中未能解析到《{}》的可播放地址",
+        "在 MediaGo 音乐源中未能解析到《{}》的可播放地址{detail}",
         req.name
     )))
 }
@@ -513,43 +535,78 @@ async fn try_mediago_url(
     name: &str,
     singer: &str,
     quality: &str,
-) -> Option<Value> {
+    raw_track: Option<&Value>,
+) -> Result<Value, String> {
     let mid = if songmid.is_empty() { id } else { songmid };
-    let payload = json!({
-        "source": source,
-        "id": if id.is_empty() { mid } else { id },
-        "songmid": mid,
-        "name": name,
-        "singer": singer,
-        "quality": quality,
-    });
+
+    let mut track_obj = match raw_track.and_then(|v| v.as_object()) {
+        Some(map) => map.clone(),
+        None => serde_json::Map::new(),
+    };
+    track_obj.insert("source".into(), json!(source));
+    track_obj.insert("id".into(), json!(if id.is_empty() { mid } else { id }));
+    track_obj.insert("songmid".into(), json!(mid));
+    track_obj.insert("name".into(), json!(name));
+    track_obj.insert("singer".into(), json!(singer));
+
+    let mut payload_map = track_obj.clone();
+    payload_map.insert("quality".into(), json!(quality));
+    payload_map.insert("type".into(), json!(quality));
+    payload_map.insert("track".into(), Value::Object(track_obj));
 
     let res = state
         .mediago
-        .request_json(Method::POST, "/api/music/url", &[], Some(payload))
+        .request_json(
+            Method::POST,
+            "/api/music/url",
+            &[],
+            Some(Value::Object(payload_map)),
+        )
         .await
-        .ok()?;
+        .map_err(|e| e.to_string())?;
 
-    let url = extract_audio_url(&res)?;
-    if url.is_empty() {
-        return None;
+    if let Some(url) = extract_audio_url(&res) {
+        if !url.is_empty() {
+            return Ok(res);
+        }
     }
-    Some(res)
+
+    let preview: String = res.to_string().chars().take(240).collect();
+    Err(format!("/api/music/url 未返回音频链接，原始响应: {preview}"))
 }
 
 fn extract_audio_url(val: &Value) -> Option<String> {
-    for key in ["url", "stream_url", "play_url", "src"] {
-        if let Some(s) = val.get(key).and_then(|v| v.as_str()) {
+    const KEYS: &[&str] = &[
+        "url",
+        "stream_url",
+        "streamUrl",
+        "play_url",
+        "playUrl",
+        "proxy_url",
+        "proxyUrl",
+        "audio_url",
+        "audioUrl",
+        "src",
+    ];
+    for key in KEYS {
+        if let Some(s) = val.get(*key).and_then(|v| v.as_str()) {
             if !s.trim().is_empty() {
                 return Some(s.trim().to_string());
             }
         }
     }
-    if let Some(data) = val.get("data") {
-        for key in ["url", "stream_url", "play_url", "src"] {
-            if let Some(s) = data.get(key).and_then(|v| v.as_str()) {
-                if !s.trim().is_empty() {
+    for container in ["data", "result"] {
+        if let Some(sub) = val.get(container) {
+            if let Some(s) = sub.as_str() {
+                if s.starts_with("http://") || s.starts_with("https://") || s.starts_with('/') {
                     return Some(s.trim().to_string());
+                }
+            }
+            for key in KEYS {
+                if let Some(s) = sub.get(*key).and_then(|v| v.as_str()) {
+                    if !s.trim().is_empty() {
+                        return Some(s.trim().to_string());
+                    }
                 }
             }
         }
