@@ -109,11 +109,12 @@ jobs:
           name: web-dist
           path: web/dist
 
-      - name: Initialize Tauri Android project & enable cleartext loopback
+      - name: Install Tauri CLI & initialize Android project
         working-directory: desktop
         shell: bash
         run: |
-          npx --yes @tauri-apps/cli@2 android init --ci
+          npm install --no-audit --no-fund
+          npm run tauri -- android init --ci
           MANIFEST="gen/android/app/src/main/AndroidManifest.xml"
           if ! grep -q "usesCleartextTraffic" "$MANIFEST"; then
             sed -i 's/<application/<application android:usesCleartextTraffic="true"/' "$MANIFEST"
@@ -124,7 +125,7 @@ jobs:
         working-directory: desktop
         shell: bash
         run: |
-          npx --yes @tauri-apps/cli@2 android build --apk --debug --target aarch64
+          npm run tauri -- android build --apk --debug --target aarch64
 
       - name: Collect APK
         shell: bash
