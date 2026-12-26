@@ -1,0 +1,130 @@
+name: Build RustListen
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-web:
+    name: Build Vue 3 Frontend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install & Build Web
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          retention-days: 7
+
+  build-server:
+    name: Build ${{ matrix.name }}
+    needs: build-web
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            bin: rustlisten-server
+            ext: tar.gz
+          - name: windows-x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bin: rustlisten-server.exe
+            ext: zip
+          - name: macos-arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            bin: rustlisten-server
+            ext: tar.gz
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Download built Vue frontend
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+
+      - name: Build Rust server (release)
+        run: cargo build --release --target ${{ matrix.target }} --bin rustlisten-server
+
+      - name: Package bundle (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          mkdir -p bundle/web
+          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" bundle/
+          cp -r web/dist bundle/web/dist
+          cat << 'EOF' > bundle/start.sh
+          #!/usr/bin/env bash
+          cd "$(dirname "$0")"
+          echo "Starting RustListen at http://127.0.0.1:3000 ..."
+          ./rustlisten-server
+          EOF
+          chmod +x bundle/start.sh bundle/rustlisten-server
+          tar -czf "rustlisten-${{ matrix.name }}.tar.gz" -C bundle .
+
+      - name: Package bundle (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path bundle\web | Out-Null
+          Copy-Item "target\${{ matrix.target }}\release\${{ matrix.bin }}" "bundle\"
+          Copy-Item -Recurse "web\dist" "bundle\web\dist"
+          @"
+          @echo off
+          cd /d "%~dp0"
+          echo Starting RustListen at http://127.0.0.1:3000 ...
+          start "" "http://127.0.0.1:3000"
+          rustlisten-server.exe
+          pause
+          "@ | Set-Content -Encoding ASCII "bundle\start.bat"
+          Compress-Archive -Path "bundle\*" -DestinationPath "rustlisten-${{ matrix.name }}.zip"
+
+      - name: Upload downloadable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustlisten-${{ matrix.name }}
+          path: rustlisten-${{ matrix.name }}.${{ matrix.ext }}
+          retention-days: 30
+
+  release:
+    name: Publish GitHub Release
+    needs: build-server
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: rustlisten-*
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          generate_release_notes: true

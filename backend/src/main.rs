@@ -33,12 +33,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|s| s.parse().ok())
         .unwrap_or(3000);
     let host = std::env::var("RUSTLISTEN_HOST").unwrap_or_else(|_| "0.0.0.0".into());
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+
     let db_path = std::env::var("RUSTLISTEN_DB")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("./data/rustlisten.db"));
+
     let web_dist = std::env::var("RUSTLISTEN_WEB_DIST")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("./web/dist"));
+        .unwrap_or_else(|_| {
+            let cwd_dist = PathBuf::from("./web/dist");
+            if cwd_dist.exists() {
+                cwd_dist
+            } else if let Some(dir) = &exe_dir {
+                dir.join("web").join("dist")
+            } else {
+                cwd_dist
+            }
+        });
 
     let db = Database::open(&db_path)?;
     let initial_cfg = db.load_config()?;
